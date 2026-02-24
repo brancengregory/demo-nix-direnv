@@ -1,0 +1,83 @@
+[env]
+# Project-wide non-secret variables
+RUST_LOG = "debug"
+RUST_BACKTRACE = "1"
+PORT = "8080"
+PGPORT = "5433"
+
+[tasks.status]
+description = "Check status of all project services"
+run = """
+echo "--- Postgres Status ---"
+pg_ctl status -D .local/postgres || echo "Postgres is NOT running."
+echo ""
+echo "--- Environment Check ---"
+which pg_ctl
+"""
+
+[tasks."db:start"]
+description = "Initialize and start the local PostgreSQL database"
+run = """
+#!/usr/bin/env bash
+
+# 1. Initialize the cluster if it doesn't exist
+if [ ! -d .local/postgres ]; then
+  echo "🌱 Initializing new PostgreSQL database cluster..."
+  initdb -D .local/postgres
+fi
+
+# 2. Check if the database is already running
+if pg_ctl status -D .local/postgres > /dev/null 2>&1; then
+  echo "✅ Database is already running."
+else
+  echo "🚀 Starting database..."
+  # Use local sockets to prevent system conflicts
+  pg_ctl start -D .local/postgres -l .local/postgres/logfile -o "-k $(pwd)/.local"
+fi
+"""
+
+[tasks."db:migrate"]
+description = "Run database migrations"
+depends = ["db:start"]
+run = "sqlx migrate run"
+
+[tasks."db:add-migration"]
+description = "Add database migration"
+run = "sqlx migrate add"
+
+[tasks."db:stop"]
+description = "Stop the local PostgreSQL database"
+run = """
+#!/usr/bin/env bash
+# The '-m fast' flag safely forcefully disconnects clients and shuts down
+pg_ctl stop -D .local/postgres -m fast
+"""
+
+[tasks."db:reset"]
+description = "Nuke the database and start fresh"
+run = """
+#!/usr/bin/env bash
+echo "🧨 Stopping and destroying the local database..."
+# Stop it if it's running, but don't fail if it's not
+pg_ctl stop -D .local/postgres -m fast
+
+# Wipe the local data directory entirely
+rm -rf .local/postgres
+echo "✅ Database wiped."
+
+# Optional: automatically spin up a fresh one right after
+mise run db:start
+"""
+
+[tasks.build]
+description = "Compile the Rust project"
+run = "cargo build"
+
+[tasks.dev]
+description = "Run the local development server"
+depends = ["db:start", "build"]
+run = "cargo run"
+
+[tasks.test]
+description = "Run the test suite in parallel"
+run = "cargo test"
